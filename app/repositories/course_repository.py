@@ -2,10 +2,10 @@
 
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.course import Course
+from app.models.course import Course, CourseEnrollment
 
 
 class CourseRepository:
@@ -19,6 +19,13 @@ class CourseRepository:
         r = await db.execute(select(Course).where(Course.id.in_(ids)).order_by(Course.id))
         return r.scalars().all()
 
+    @staticmethod
+    def _search_filter(search: str | None):
+        if not search:
+            return None
+        like = f"%{search}%"
+        return Course.title.ilike(like) | Course.description.ilike(like)
+
     async def list(
         self,
         db: AsyncSession,
@@ -27,14 +34,85 @@ class CourseRepository:
         limit: int = 100,
         teacher_id: int | None = None,
         status: str | None = None,
+        search: str | None = None,
     ) -> Sequence[Course]:
-        q = select(Course).offset(skip).limit(limit)
+        q = select(Course)
         if teacher_id is not None:
             q = q.where(Course.teacher_id == teacher_id)
         if status is not None:
             q = q.where(Course.status == status)
-        r = await db.execute(q.order_by(Course.id))
+        condition = self._search_filter(search)
+        if condition is not None:
+            q = q.where(condition)
+        q = q.order_by(Course.id.desc()).offset(skip).limit(limit)
+        r = await db.execute(q)
         return r.scalars().all()
+
+    async def count(
+        self,
+        db: AsyncSession,
+        *,
+        teacher_id: int | None = None,
+        status: str | None = None,
+        search: str | None = None,
+    ) -> int:
+        q = select(func.count(Course.id))
+        if teacher_id is not None:
+            q = q.where(Course.teacher_id == teacher_id)
+        if status is not None:
+            q = q.where(Course.status == status)
+        condition = self._search_filter(search)
+        if condition is not None:
+            q = q.where(condition)
+        r = await db.execute(q)
+        return r.scalar_one()
+
+    async def list_for_student(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        *,
+        status: str,
+        skip: int = 0,
+        limit: int = 100,
+        search: str | None = None,
+    ) -> Sequence[Course]:
+        q = (
+            select(Course)
+            .join(CourseEnrollment, CourseEnrollment.course_id == Course.id)
+            .where(
+                CourseEnrollment.user_id == user_id,
+                Course.status == status,
+            )
+        )
+        condition = self._search_filter(search)
+        if condition is not None:
+            q = q.where(condition)
+        q = q.order_by(Course.id.desc()).offset(skip).limit(limit)
+        r = await db.execute(q)
+        return r.scalars().all()
+
+    async def count_for_student(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        *,
+        status: str,
+        search: str | None = None,
+    ) -> int:
+        q = (
+            select(func.count(Course.id))
+            .join(CourseEnrollment, CourseEnrollment.course_id == Course.id)
+            .where(
+                CourseEnrollment.user_id == user_id,
+                Course.status == status,
+            )
+        )
+        condition = self._search_filter(search)
+        if condition is not None:
+            q = q.where(condition)
+        r = await db.execute(q)
+        return r.scalar_one()
 
     async def create(
         self,

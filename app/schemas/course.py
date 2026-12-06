@@ -53,3 +53,13 @@ class CoursePublicRead(BaseModel):
     status: CourseStatus
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CourseListResponse(BaseModel):
+    items: list[CourseRead]
+    total: int
+
+
+class CoursePublicListResponse(BaseModel):
+    items: list[CoursePublicRead]
+    total: int

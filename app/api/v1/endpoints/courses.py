@@ -15,7 +15,14 @@ from app.core.settings import get_settings
 from app.models.enums import UserRole
 from app.models.user import User
 from app.repositories.course_repository import course_repository
-from app.schemas.course import CourseCreate, CoursePublicRead, CourseRead, CourseUpdate
+from app.schemas.course import (
+    CourseCreate,
+    CourseListResponse,
+    CoursePublicListResponse,
+    CoursePublicRead,
+    CourseRead,
+    CourseUpdate,
+)
 from app.services.access import is_super_or_admin, is_student, require_course_visible
 from app.services.course_service import course_service
 from app.utils.minio_client import get_minio_client
@@ -34,17 +41,32 @@ _EXT_MEDIA_TYPE = {
 }
 
 
-@router.get("")
+@router.get("", response_model=CourseListResponse | CoursePublicListResponse)
 async def list_courses(
     db: Annotated[AsyncSession, Depends(get_db)],
     optional_user: Annotated[User | None, Depends(get_optional_user)],
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-) -> list:
-    rows = await course_service.list_for_actor(db, actor=optional_user, skip=skip, limit=limit)
+    search: Annotated[str | None, Query(max_length=255)] = None,
+    public: Annotated[bool, Query()] = False,
+) -> CourseListResponse | CoursePublicListResponse:
+    rows, total = await course_service.list_for_actor(
+        db,
+        actor=optional_user,
+        skip=skip,
+        limit=limit,
+        search=search,
+        public=public,
+    )
     if optional_user and is_super_or_admin(optional_user):
-        return [CourseRead.model_validate(r) for r in rows]
-    return [CoursePublicRead.model_validate(r) for r in rows]
+        return CourseListResponse(
+            items=[CourseRead.model_validate(r) for r in rows],
+            total=total,
+        )
+    return CoursePublicListResponse(
+        items=[CoursePublicRead.model_validate(r) for r in rows],
+        total=total,
+    )
 
 
 @router.get("/{course_id}", response_model=CourseRead)
