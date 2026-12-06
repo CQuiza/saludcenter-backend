@@ -1,6 +1,7 @@
 """Tareas de lecciones."""
 
 import asyncio
+import logging
 import mimetypes
 import unicodedata
 from typing import Annotated
@@ -35,6 +36,18 @@ from app.utils.http_headers import build_content_disposition
 from app.utils.minio_client import get_minio_client
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+logger = logging.getLogger(__name__)
+
+
+async def _remove_old_object(client, previous_key: str | None, new_key: str) -> None:
+    """Elimina el objeto anterior tras una re-subida (best-effort)."""
+    if not previous_key or previous_key == new_key:
+        return
+    try:
+        await asyncio.to_thread(client.remove_object, previous_key)
+    except Exception:  # noqa: BLE001
+        logger.warning("No se pudo eliminar el objeto anterior %s", previous_key)
 
 
 async def _assert_can_manage(
@@ -149,6 +162,7 @@ async def upload_task_file(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Tarea no encontrada"
         )
+    previous_key = task.file_url
     lesson = await lesson_repository.get_by_id(db, task.lesson_id)
     if lesson:
         await _assert_can_manage(db, current, lesson)
@@ -163,7 +177,7 @@ async def upload_task_file(
         )
     original_filename = unicodedata.normalize("NFC", file.filename or f"task-{task_id}")
     ext = validate_file_extension(original_filename)
-    object_name = f"{settings.minio_path_tasks}/{task_id}/{task_id}.{ext}"
+    object_name = f"{settings.minio_path_tasks}/{task_id}/{task_id}{ext}"
 
     try:
         client = get_minio_client(settings)
@@ -180,7 +194,7 @@ async def upload_task_file(
             detail=f"Error al subir archivo: {e}",
         )
 
-    return await lesson_task_repository.update(
+    updated = await lesson_task_repository.update(
         db,
         task,
         {
@@ -189,6 +203,8 @@ async def upload_task_file(
             "file_type": "upload",
         },
     )
+    await _remove_old_object(client, previous_key, object_name)
+    return updated
 
 
 @router.get("/{task_id}/file")

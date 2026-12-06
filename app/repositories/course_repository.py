@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.course import Course, CourseEnrollment
 
+from app.utils.search import like_any
 
 class CourseRepository:
     async def get_by_id(self, db: AsyncSession, course_id: int) -> Course | None:
@@ -23,8 +24,7 @@ class CourseRepository:
     def _search_filter(search: str | None):
         if not search:
             return None
-        like = f"%{search}%"
-        return Course.title.ilike(like) | Course.description.ilike(like)
+        return like_any(search, Course.title, Course.description)
 
     async def list(
         self,

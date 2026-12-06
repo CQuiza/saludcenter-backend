@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import String, cast, func, select, or_
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -11,26 +11,19 @@ from app.models.certificate import Certificate
 from app.models.certificate_type import CertificateType
 from app.models.user import User
 
+from app.utils.search import like_any
 
 class CertificateRepository:
     def _apply_search(self, q, search: str | None, *, join_user: bool = False):
         if not search:
             return q
-        like = f"%{search}%"
-        conditions = [
-            cast(Certificate.unique_id, String).ilike(like),
-            CertificateType.name.ilike(like),
-        ]
+        columns = [cast(Certificate.unique_id, String), CertificateType.name]
         if join_user:
-            conditions.extend([
-                User.name.ilike(like),
-                User.email.ilike(like),
-                User.identity_number.ilike(like),
-            ])
+            columns.extend([User.name, User.email, User.identity_number])
         q = q.outerjoin(CertificateType, Certificate.certificate_type_id == CertificateType.id)
         if join_user:
             q = q.outerjoin(User, Certificate.user_id == User.id)
-        return q.where(or_(*conditions))
+        return q.where(like_any(search, *columns))
 
     async def get_by_id(self, db: AsyncSession, cert_id: int) -> Certificate | None:
         r = await db.execute(select(Certificate).where(Certificate.id == cert_id))

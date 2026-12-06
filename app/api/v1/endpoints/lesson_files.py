@@ -1,6 +1,7 @@
 """Archivos de lecciones."""
 
 import asyncio
+import logging
 import unicodedata
 from typing import Annotated
 
@@ -29,6 +30,18 @@ from app.utils.http_headers import build_content_disposition
 from app.utils.minio_client import get_minio_client
 
 router = APIRouter(prefix="/lessons", tags=["lesson_files"])
+
+logger = logging.getLogger(__name__)
+
+
+async def _remove_old_object(client, previous_key: str | None, new_key: str) -> None:
+    """Elimina el objeto anterior tras una re-subida (best-effort)."""
+    if not previous_key or previous_key == new_key:
+        return
+    try:
+        await asyncio.to_thread(client.remove_object, previous_key)
+    except Exception:  # noqa: BLE001
+        logger.warning("No se pudo eliminar el objeto anterior %s", previous_key)
 
 
 async def _assert_can_manage(
@@ -103,6 +116,7 @@ async def upload_lesson_file(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Archivo no encontrado"
         )
+    previous_key = lf.file_url
 
     settings = get_settings()
     max_size = settings.lesson_file_max_upload_size_mb * 1024 * 1024
@@ -114,7 +128,7 @@ async def upload_lesson_file(
         )
     original_filename = unicodedata.normalize("NFC", file.filename or f"lesson-file-{file_id}")
     ext = validate_file_extension(original_filename)
-    object_name = f"{settings.minio_path_lesson_files}/{lesson_id}/{file_id}.{ext}"
+    object_name = f"{settings.minio_path_lesson_files}/{lesson_id}/{file_id}{ext}"
 
     try:
         client = get_minio_client(settings)
@@ -131,7 +145,7 @@ async def upload_lesson_file(
             detail=f"Error al subir archivo: {e}",
         )
 
-    return await lesson_file_repository.update(
+    updated = await lesson_file_repository.update(
         db,
         lf,
         {
@@ -140,6 +154,8 @@ async def upload_lesson_file(
             "mime_type": file.content_type,
         },
     )
+    await _remove_old_object(client, previous_key, object_name)
+    return updated
 
 
 @router.get("/{lesson_id}/files/{file_id}/file")

@@ -11,6 +11,7 @@ from app.models.certificate_type import CertificateType
 from app.models.enums import UserRole
 from app.models.user import User
 
+from app.utils.search import like_any
 
 class UserRepository:
     async def get_by_id(self, db: AsyncSession, user_id: int) -> User | None:
@@ -43,12 +44,7 @@ class UserRepository:
         if exclude_superuser:
             q = q.where(User.role != UserRole.superuser.value)
         if search:
-            like = f"%{search}%"
-            q = q.where(
-                User.name.ilike(like)
-                | User.email.ilike(like)
-                | User.identity_number.ilike(like)
-            )
+            q = q.where(like_any(search, User.name, User.email, User.identity_number))
         r = await db.execute(q)
         return r.scalar_one()
 
@@ -68,12 +64,7 @@ class UserRepository:
         if exclude_superuser:
             q = q.where(User.role != UserRole.superuser.value)
         if search:
-            like = f"%{search}%"
-            q = q.where(
-                User.name.ilike(like)
-                | User.email.ilike(like)
-                | User.identity_number.ilike(like)
-            )
+            q = q.where(like_any(search, User.name, User.email, User.identity_number))
         q = q.offset(skip).limit(limit).order_by(User.id.desc())
         r = await db.execute(q)
         return r.scalars().all()
@@ -144,13 +135,15 @@ class UserRepository:
             .where(User.role == UserRole.student.value)
         )
         if search:
-            like = f"%{search}%"
             q = q.where(
-                User.name.ilike(like)
-                | User.email.ilike(like)
-                | User.identity_number.ilike(like)
-                | cast(Certificate.unique_id, String).ilike(like)
-                | CertificateType.name.ilike(like)
+                like_any(
+                    search,
+                    User.name,
+                    User.email,
+                    User.identity_number,
+                    cast(Certificate.unique_id, String),
+                    CertificateType.name,
+                )
             )
         r = await db.execute(q)
         return r.scalar_one()
@@ -172,13 +165,15 @@ class UserRepository:
             .options(selectinload(User.certificates))
         )
         if search:
-            like = f"%{search}%"
             q = q.where(
-                User.name.ilike(like)
-                | User.email.ilike(like)
-                | User.identity_number.ilike(like)
-                | cast(Certificate.unique_id, String).ilike(like)
-                | CertificateType.name.ilike(like)
+                like_any(
+                    search,
+                    User.name,
+                    User.email,
+                    User.identity_number,
+                    cast(Certificate.unique_id, String),
+                    CertificateType.name,
+                )
             )
         q = q.offset(skip).limit(limit).order_by(User.id)
         r = await db.execute(q)
